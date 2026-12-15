@@ -93,7 +93,8 @@ fn classes() -> RichEditorClasses {
     .collect();
     let mut c = RichEditorClasses::default();
     c.content = Some("pb-24".into());
-    c.list_marker = Some("text-muted-foreground".into());
+    c.bullet_marker = Some("text-muted-foreground".into());
+    c.ordered_marker = Some("text-muted-foreground".into());
     c.nodes = Some(nodes);
     c.marks = Some(marks);
     c

@@ -7,12 +7,11 @@ use std::time::Duration;
 
 use nsh_core::{
     Size,
-    element::Root,
     platform::{Idiom, Os},
     prelude::*,
 };
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{Headless, windowed_root_with};
 use toolbook_app::editor::note_editor;
 
 fn note(name: &str, body: &str) -> PathBuf {
@@ -38,7 +37,13 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
     view()
         .flex_1()
         .child(text("运行全部").on_press(move || token.update(|t| *t += 1)))
-        .child(text("全选").on_press(move || select.update(|t| *t += 1)))
+        // Stands in for the menu item: like a menu, pressing it leaves a
+        // field's focus where it is.
+        .child(
+            text("全选")
+                .focusable(false)
+                .on_press(move || select.update(|t| *t += 1)),
+        )
         .child(
             note_editor()
                 .path(props.path.clone())
@@ -51,7 +56,7 @@ fn start(path: &std::path::Path) -> Headless {
     let path = path.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<Harness>(move || HarnessProps {
+        ..EngineConfig::new(windowed_root_with::<Harness>(move || HarnessProps {
             path: path.clone(),
         }))
     };
@@ -200,7 +205,7 @@ fn run_results_survive_switching_views() {
     let path = p.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<Both>(move || BothProps { path: path.clone() }))
+        ..EngineConfig::new(windowed_root_with::<Both>(move || BothProps { path: path.clone() }))
     };
     config.environment.os = Os::MacOs;
     config.environment.idiom = Idiom::Desktop;

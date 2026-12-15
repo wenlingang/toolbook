@@ -1,5 +1,5 @@
 import { colorScheme, effect, keymap, mount, Scroll, signal, Storage, Text, View } from "nsh";
-import type { InputRef, ViewRef } from "nsh";
+import type { InputRef, JSX, ViewRef } from "nsh";
 import { AlertDialog, Input, Scrollbar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { Library, MarkdownView, NoteEditor, PreviewView, Share, Themes, Updater } from "toolbook/native";
@@ -19,9 +19,11 @@ const runToken = signal(0);
 const selectToken = signal(0);
 const filter = signal("");
 // Which of the app's own text fields has the focus, for ⌘A.
-const focusedInput = signal<"filter" | "quick" | null>(null);
+const focusedInput = signal<"filter" | "quick" | "rename" | "newDir" | null>(null);
 let filterRef: InputRef | null = null;
 let quickRef: InputRef | null = null;
+let renameRef: InputRef | null = null;
+let newDirRef: InputRef | null = null;
 const source = signal("");
 const quickOpen = signal(false);
 const query = signal("");
@@ -332,10 +334,12 @@ function createDir() {
   }
 }
 
-/// ⌘A: the text of the focused search field, else the whole note.
+/// ⌘A: the text of the focused field of the app's own, else the whole note.
 function selectAll() {
   if (focusedInput() === "filter" && filterRef) filterRef.setSelection(0, filter().length);
   else if (focusedInput() === "quick" && quickRef) quickRef.setSelection(0, query().length);
+  else if (focusedInput() === "rename" && renameRef) renameRef.setSelection(0, renameText().length);
+  else if (focusedInput() === "newDir" && newDirRef) newDirRef.setSelection(0, dirName().length);
   else selectToken.set(selectToken() + 1);
 }
 
@@ -507,10 +511,15 @@ function RenameInput(props: { class?: string }) {
     <Input
       autoFocus
       testID="rename-input"
+      ref={(r) => (renameRef = r)}
       value={renameText()}
       onChange={(e) => renameText.set(e.value)}
       onSubmit={commitRename}
-      onBlur={commitRename}
+      onFocus={() => focusedInput.set("rename")}
+      onBlur={() => {
+        if (focusedInput() === "rename") focusedInput.set(null);
+        commitRename();
+      }}
       class={props.class ?? "mx-2 px-2 py-1 text-sm rounded-md bg-background border border-primary"}
     />
   );
@@ -524,8 +533,11 @@ function NewDirInput() {
       <Input
         autoFocus
         placeholder="分类名"
+        ref={(r) => (newDirRef = r)}
         value={dirName()}
         onChange={(e) => dirName.set(e.value)}
+        onFocus={() => focusedInput.set("newDir")}
+        onBlur={() => focusedInput() === "newDir" && focusedInput.set(null)}
         onSubmit={createDir}
         class="px-2 py-1 text-sm rounded-md bg-background border border-primary"
       />

@@ -3,12 +3,11 @@ use std::time::Duration;
 
 use nsh_core::{
     Size,
-    element::Root,
     platform::{Idiom, Os},
     prelude::*,
 };
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{Headless, windowed_root_with};
 use toolbook_app::markdown_view::{MarkdownView, MarkdownViewProps};
 
 fn note(body: &str) -> PathBuf {
@@ -25,7 +24,7 @@ fn start(path: &std::path::Path) -> Headless {
     let path = path.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<MarkdownView>(move || MarkdownViewProps {
+        ..EngineConfig::new(windowed_root_with::<MarkdownView>(move || MarkdownViewProps {
             path: path.clone().into(),
             run_token: 0.into(),
             select_token: 0.into(),
@@ -129,7 +128,7 @@ fn switching_the_theme_recolors_the_markdown_view() {
     let path = p.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<Switch>(move || SwitchProps { path: path.clone() }))
+        ..EngineConfig::new(windowed_root_with::<Switch>(move || SwitchProps { path: path.clone() }))
     };
     config.environment.os = Os::MacOs;
     config.environment.idiom = Idiom::Desktop;

@@ -12,6 +12,13 @@ const desktop = { width: 1200, height: 800, platform: "macos" as const };
 
 const sees = (app: { texts(): string[] }, part: string) => app.texts().some((t) => t.includes(part));
 
+// Deletes `text` from the end of the focused field, a key at a time. Not
+// `clear`: its ⌘A goes to the app's 全选 menu item, whose selection a
+// headless input does not take.
+const erase = async (app: { keyboard: { press(keys: string): Promise<void> } }, text: string) => {
+  for (const _ of text) await app.keyboard.press("backspace");
+};
+
 test("first launch seeds the library", async () => {
   const app = await open("./App.tsx", desktop);
   expect(app.texts()).toContain("Toolbook");
@@ -107,7 +114,7 @@ test("a note is renamed from its context menu", async () => {
   const app = await open("./App.tsx", desktop);
   await app.rightClick("csv-to-sql");
   await app.chooseMenuItem("重命名");
-  await app.clear("id:rename-input");
+  await erase(app, "csv-to-sql");
   await app.type("id:rename-input", "sql生成\n");
   expect(app.count("text:sql生成")).toBeGreaterThan(0);
   expect(app.count("text:csv-to-sql")).toBe(0);
@@ -118,11 +125,22 @@ test("a double click on the title renames the note", async () => {
   await app.press("时区换算");
   await app.press("id:note-title");
   await app.press("id:note-title");
-  await app.clear("id:rename-input");
+  await erase(app, "时区换算");
   await app.type("id:rename-input", "时区\n");
   // In the sidebar and the top bar.
   expect(app.count("text:时区")).toBe(2);
   expect(app.count("text:时区换算")).toBe(0);
+});
+
+test("⌘A while renaming stays in the name field", async () => {
+  // The 全选 menu item hears ⌘A before the field does: it must not select
+  // the note, which takes the focus and ends the rename.
+  const app = await open("./App.tsx", desktop);
+  await app.rightClick("nginx-慢请求统计");
+  await app.chooseMenuItem("重命名");
+  await app.keyboard.press("mod+a");
+  expect(app.count("id:rename-input")).toBe(1);
+  expect(app.value("id:rename-input")).toBe("nginx-慢请求统计");
 });
 
 test("a note moves to another category", async () => {

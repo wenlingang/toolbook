@@ -155,7 +155,8 @@ impl Share {
     /// Puts the note, with each block's result after it, on the clipboard.
     pub fn copy_markdown(path: String, cx: &mut ModuleCx) -> Result<(), String> {
         let md = note_markdown(Path::new(&path))?;
-        cx.set_clipboard(md);
+        // The write is queued either way; the answer only reports whether the system took it.
+        let _ = cx.set_clipboard_text(md);
         Ok(())
     }
 }

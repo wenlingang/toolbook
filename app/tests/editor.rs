@@ -3,12 +3,11 @@ use std::time::{Duration, SystemTime};
 
 use nsh_core::{
     Size,
-    element::Root,
     platform::{Idiom, Os},
     prelude::*,
 };
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{Headless, windowed_root_with};
 use toolbook_app::editor::{NoteEditor, NoteEditorProps};
 
 fn note(name: &str, body: &str) -> PathBuf {
@@ -25,7 +24,7 @@ fn start(path: &std::path::Path) -> Headless {
     let path = path.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<NoteEditor>(move || NoteEditorProps {
+        ..EngineConfig::new(windowed_root_with::<NoteEditor>(move || NoteEditorProps {
             path: path.clone().into(),
             run_token: 0.into(),
             select_token: 0.into(),
@@ -197,7 +196,7 @@ fn closing_right_after_an_edit_keeps_it() {
     let path = p.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<Closable>(move || ClosableProps {
+        ..EngineConfig::new(windowed_root_with::<Closable>(move || ClosableProps {
             path: path.clone(),
         }))
     };
@@ -309,7 +308,7 @@ fn a_note_renamed_while_open_is_not_written_back_to_its_old_path() {
     let path = p.to_string_lossy().into_owned();
     let mut config = EngineConfig {
         viewport: Size::new(px(1000.0), px(900.0)),
-        ..EngineConfig::new(Root::new::<Closable>(move || ClosableProps {
+        ..EngineConfig::new(windowed_root_with::<Closable>(move || ClosableProps {
             path: path.clone(),
         }))
     };

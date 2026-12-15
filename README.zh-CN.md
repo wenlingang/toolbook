@@ -72,7 +72,7 @@ toolbook share csv-to-sql.md -o csv-to-sql.html   # 生成分享页
 应用需要用同一个 commit 编出来的 `nsh` 命令行：
 
 ```sh
-cargo install --git https://github.com/longbridge/nsh --rev f4d68f7f9f31eb7b3ecc8a4cbc31096d5c6238a1 nsh-cli --locked
+cargo install --git https://github.com/longbridge/nsh --rev 24aaed6cad66d4456cbaae5145694dd9c1aafae0 nsh-cli --locked
 git clone https://github.com/wenlingang/toolbook && cd toolbook/app
 nsh run .                       # 开发运行
 nsh package . --target macos    # 生成 .nsh/out/Toolbook.app（未签名）
