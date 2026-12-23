@@ -152,15 +152,15 @@ fn pressing_settings_line_edits_it_not_the_text() {
     let mut app = start(&p);
     app.wait_for("text:说明").unwrap();
     // A double press: the editor used to take it, selecting a word of the
-    // request, which the next key replaced.
+    // request, which the next key replaced. Now it selects the whole
+    // settings line, so the key replaces that line and the request stays.
     app.press("id:block-info-http").unwrap();
     app.press("id:block-info-http").unwrap();
-    app.press_key("end").unwrap();
     app.press_key("x").unwrap();
     app.wait(Duration::from_millis(1200)).unwrap();
     let saved = std::fs::read_to_string(&p).unwrap();
     assert!(
-        saved.contains("```http name=rx\nGET http://127.0.0.1:9/\n```"),
+        saved.contains("```x\nGET http://127.0.0.1:9/\n```"),
         "{saved}"
     );
 }

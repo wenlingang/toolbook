@@ -72,10 +72,10 @@ Exit codes: 0 means success. 1 means a block failed, and stderr names the block 
 The app needs the `nsh` command line built from the same commit it depends on:
 
 ```sh
-cargo install --git https://github.com/longbridge/nsh --rev 24aaed6cad66d4456cbaae5145694dd9c1aafae0 nsh-cli --locked
+cargo install --git https://github.com/longbridge/nsh --rev b799cb02bf7b01ffec81b2d2df6b42fee56f9b74 nsh-cli --locked
 git clone https://github.com/wenlingang/toolbook && cd toolbook/app
 nsh run .                       # run in development
-nsh package . --target macos    # build .nsh/out/Toolbook.app (unsigned)
+nsh package . --target macos    # build .nsh/out/Toolbook.app (unsigned; add --sign - for ad hoc)
 ```
 
 Notes live in `~/Toolbook/`, or in `TOOLBOOK_HOME` when that is set. The first launch adds a few example notes. To add your own themes, put them in `~/Toolbook/.themes/*.json` (shadcn `cssVars` format).
