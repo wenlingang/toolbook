@@ -72,10 +72,10 @@ toolbook share csv-to-sql.md -o csv-to-sql.html   # 生成分享页
 应用需要用同一个 commit 编出来的 `nsh` 命令行：
 
 ```sh
-cargo install --git https://github.com/longbridge/nsh --rev 24aaed6cad66d4456cbaae5145694dd9c1aafae0 nsh-cli --locked
+cargo install --git https://github.com/longbridge/nsh --rev b799cb02bf7b01ffec81b2d2df6b42fee56f9b74 nsh-cli --locked
 git clone https://github.com/wenlingang/toolbook && cd toolbook/app
 nsh run .                       # 开发运行
-nsh package . --target macos    # 生成 .nsh/out/Toolbook.app（未签名）
+nsh package . --target macos    # 生成 .nsh/out/Toolbook.app（未签名；加 --sign - 为 ad hoc 签名）
 ```
 
 笔记放在 `~/Toolbook/`；设置了 `TOOLBOOK_HOME` 时放在那个目录。第一次启动会放入几篇示例笔记。自定义主题放在 `~/Toolbook/.themes/*.json`（shadcn 的 `cssVars` 格式）。

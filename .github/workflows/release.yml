@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  NSH_REV: 24aaed6cad66d4456cbaae5145694dd9c1aafae0
+  NSH_REV: b799cb02bf7b01ffec81b2d2df6b42fee56f9b74
 
 # Two jobs: `build` tests and compiles with caches and third-party actions but never sees the
 # signing certificate; `release` signs and publishes with only GitHub's own actions, pinned, and no
