@@ -274,6 +274,9 @@ fn item_column(line: &str) -> Option<usize> {
 /// before it.
 fn list_column(chunk: &str, before: Option<usize>) -> Option<usize> {
     let first = chunk.trim_start();
+    // A footnote's text goes on four columns in.
+    let footnote = before.is_none() && first.starts_with("[^") && first.contains("]:");
+    let before = if footnote { Some(4) } else { before };
     if before.is_none() && (first.starts_with("```") || first.starts_with("~~~")) {
         return None;
     }
@@ -292,12 +295,47 @@ fn is_indented_list(chunk: &str) -> bool {
     indent(first) > 0 && item_column(first).is_some()
 }
 
+/// For each chunk, whether it starts inside HTML that goes on past blank
+/// lines (`<pre>`, a comment): its lines are no Markdown.
+fn in_html(chunks: &[String]) -> Vec<bool> {
+    const HTML: [(&str, &str); 5] = [
+        ("<!--", "-->"),
+        ("<pre", "</pre>"),
+        ("<script", "</script>"),
+        ("<style", "</style>"),
+        ("<textarea", "</textarea>"),
+    ];
+    let mut end: Option<&str> = None;
+    chunks
+        .iter()
+        .map(|chunk| {
+            let inside = end.is_some();
+            let code = chunk.trim_start().starts_with(['`', '~']);
+            if inside || !code {
+                for line in chunk.to_ascii_lowercase().split('\n') {
+                    if end.is_none() {
+                        let line = line.trim_start();
+                        end = HTML.iter().find(|(tag, _)| line.starts_with(tag)).map(|(_, e)| *e);
+                    }
+                    end = end.filter(|e| !line.contains(e));
+                }
+            }
+            inside
+        })
+        .collect()
+}
+
 /// Lists indented as a whole, without that indent: the editor writes lists
 /// at the margin, and items next to each other must stay on one level. Left
 /// as they are before an indented block, which would become part of them.
 fn at_margin(chunks: &mut [String]) {
+    let html = in_html(chunks);
     let mut keep = false;
-    for chunk in chunks.iter_mut().rev() {
+    for (chunk, html) in chunks.iter_mut().zip(html).rev() {
+        if html {
+            keep = indent(chunk) > 0;
+            continue;
+        }
         if !is_indented_list(chunk) {
             keep = indent(chunk) > 0;
             continue;
@@ -320,8 +358,8 @@ fn at_margin(chunks: &mut [String]) {
 }
 
 /// Prose split at blank lines into Markdown blocks; a fenced code block
-/// stays whole, and so does a list item with what continues it after a
-/// blank line.
+/// stays whole, and so do the value of a secret, for a copy to know it by,
+/// and a list item with what continues it after a blank line.
 fn chunks(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur: Vec<&str> = Vec::new();
@@ -347,7 +385,11 @@ fn chunks(text: &str) -> Vec<String> {
         }
         cur.clear();
     };
+    let values = secret_values(text);
+    let mut next = 0;
     for line in text.split('\n') {
+        let at = next;
+        next += line.len() + 1;
         let t = line.trim_start();
         let run = |c: char| t.chars().take_while(|x| *x == c).count();
         match fence {
@@ -366,7 +408,7 @@ fn chunks(text: &str) -> Vec<String> {
                 }
             }
         }
-        if line.trim().is_empty() && fence.is_none() {
+        if line.trim().is_empty() && fence.is_none() && !values.iter().any(|v| v.contains(&at)) {
             if !cur.is_empty() {
                 push(&mut cur, blank);
                 blank = 0;
@@ -423,14 +465,15 @@ pub fn to_editor_json(doc: &Document, schema: &Schema) -> Value {
                 } else {
                     text
                 };
-                for chunk in chunks(text) {
+                let chunks = chunks(text);
+                for (html, chunk) in in_html(&chunks).into_iter().zip(chunks) {
                     // A block the editor writes back as it was is shown as
                     // rich text; any other is kept as its original text.
                     let parsed = md
                         .parse(schema, &chunk)
                         .ok()
                         .filter(|node| write(node.content()).trim() == chunk.trim())
-                        .filter(|_| !is_indented_list(&chunk))
+                        .filter(|_| !is_indented_list(&chunk) && !(html && indent(&chunk) > 0))
                         .filter(|node| !holds_a_tool(node.content(), doc.is_toolbook));
                     match parsed.as_ref().and_then(|n| {
                         n.to_json()

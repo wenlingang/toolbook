@@ -90,6 +90,12 @@ fn description_is_first_paragraph() {
 }
 
 #[test]
+fn description_leaves_out_a_quoted_secret() {
+    let doc = Document::parse("> ```secret name=q\n> quoted-value\n> ```\n");
+    assert!(!doc.description().unwrap_or_default().contains("quoted-value"));
+}
+
+#[test]
 fn front_matter_marker_tolerates_spacing_quotes_and_comments() {
     for line in ["toolbook: 1", "toolbook:1", "toolbook:  1  # Toolbook 笔记", "toolbook: true", "toolbook: \"1\"", "  toolbook: 1"] {
         let doc = Document::parse(&format!("---\ntitle: x\n{line}\n---\n\n正文\n"));
@@ -131,6 +137,8 @@ fn secret_values_are_found_wherever_they_are_written() {
         // Never closed: to the end of the quote, or of the text.
         ("> ```secret\n> v\n\n尾段\n", "> ```secret\n\n尾段\n"),
         ("```secret\nv\nv", "```secret\n"),
+        ("```secret\n密", "```secret\n"),
+        ("> ```js\n> 密", "> ```js\n> 密"),
         // The line that ends the quote opens another secret.
         (
             "> ```secret name=a\n> v\n```secret name=b\nv\n```\n尾\n",
@@ -146,7 +154,33 @@ fn secret_values_are_found_wherever_they_are_written() {
         ("> ```secret\n> \t\t```\n> v\n> ```\n尾\n", "> ```secret\n> ```\n尾\n"),
         ("[^note]: ```secret\n        ```\n    v\n    ```\n尾\n", "[^note]: ```secret\n    ```\n尾\n"),
         // The first is never closed.
-        ("- ```secret\n  v\n- ````secret\n  ```\n  v\n  ````\n尾\n", "- ```secret\n  ````\n尾\n"),
+        ("- ```secret\n  v\n- ````secret\n  ```\n  v\n  ````\n尾\n", "- ```secret\n- ````secret\n  ````\n尾\n"),
+        // Not as deep as its list or footnote asks for.
+        ("- ```secret name=k\n  v\nv\n  ```\n\n尾\n", "- ```secret name=k\n  ```\n\n尾\n"),
+        ("```js\n1\n```\n\n- ```secret\nv\n\nv\n```\n\n尾\n", "```js\n1\n```\n\n- ```secret\n```\n\n尾\n"),
+        ("- ```secret name=k\nv\n```\n\n尾\n", "- ```secret name=k\n```\n\n尾\n"),
+        ("10. ```secret\n   v\n   ```\n\n尾\n", "10. ```secret\n   ```\n\n尾\n"),
+        ("[^1]: ```secret\n  v\n  ```\n\n尾\n", "[^1]: ```secret\n  ```\n\n尾\n"),
+        ("- ```secret\n  v\n- ~~~secret\n  v\n  ~~~\n尾\n", "- ```secret\n- ~~~secret\n  ~~~\n尾\n"),
+        // A footnote that holds a list or a quote, or stands in one.
+        (
+            "[^longnote]: - ```secret\n      v\n            ```\n      v\n      ```\n尾\n",
+            "[^longnote]: - ```secret\n      ```\n尾\n",
+        ),
+        (
+            "[^longnote]: > ```secret\n    > v\n    >       ```\n    > v\n    > ```\n尾\n",
+            "[^longnote]: > ```secret\n    > ```\n尾\n",
+        ),
+        ("> - [^1]: ```secret\n>       v\n>       ```\n> 尾\n", "> - [^1]: ```secret\n>       ```\n> 尾\n"),
+        // A line of the value, or of other code, that looks like a secret's fence.
+        ("```secret\n~~~secret\nv\n```\n\n尾\n", "```secret\n```\n\n尾\n"),
+        ("```js\n~~~secret\nv\n```\n尾\n", "```js\n~~~secret\n```\n尾\n"),
+        ("> ```js\n> ~~~secret\n> v\n> ```\n> 尾\n", "> ```js\n> ~~~secret\n> ```\n> 尾\n"),
+        // Its text goes on after a blank line; line ends of Windows.
+        ("[^1]: ```secret\n    v\n\n    v\n    ```\n尾\n", "[^1]: ```secret\n    ```\n尾\n"),
+        ("> ```secret\r\n> v\r\n>\r\n> v\r\n> ```\r\n尾\r\n", "> ```secret\r\n> ```\r\n尾\r\n"),
+        // Not a list for Markdown, which takes the end for a fence.
+        ("a\n2. ```secret\n   v\n   ```\n尾\n", "a\n2. ```secret\n   ```\n尾\n"),
         ("- ```secret\n  ~~~secret\n  ~~~\n  v\n  ```\n尾\n", "- ```secret\n  ```\n尾\n"),
         // Closed where its list is.
         ("10. a\n\n    ```secret\n    v\n    ```\n尾\n", "10. a\n\n    ```secret\n    ```\n尾\n"),

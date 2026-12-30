@@ -334,3 +334,39 @@ fn a_secret_kept_as_original_text_is_copied_without_its_value() {
         assert_eq!(to_markdown(None, &node), src);
     }
 }
+
+#[test]
+fn a_secret_with_a_blank_line_is_copied_without_its_value() {
+    let schema = schema();
+    for src in [
+        "[^1]: ```secret name=k\n    first-value\n\n    second-value\n    ```\n\n尾\n",
+        // Not as deep as the list asks for.
+        "- ```secret name=k\n first-value\n\n second-value\n ```\n\n尾\n",
+    ] {
+        let node = schema
+            .node_from_json(&to_editor_json(&Document::parse(src), &schema))
+            .unwrap();
+        assert_eq!(to_markdown(None, &node), src);
+        let text = copied(&node);
+        assert!(!text.contains("-value"), "{text}");
+        assert!(text.contains("尾"), "{text}");
+    }
+}
+
+#[test]
+fn a_list_right_after_a_footnote_keeps_what_continues_it() {
+    let src = "[^1]: x\n- item\n\n  para\n";
+    assert_eq!(saved(src), src);
+}
+
+#[test]
+fn text_in_html_that_goes_past_a_blank_line_keeps_its_indent() {
+    for src in [
+        "<pre>\n\n  - a\n\n</pre>\n",
+        "<!--\n\n  - a\n\n  - b\n\n-->\n\n尾\n",
+        "<pre>\n\n  text\n\n</pre>\n",
+    ] {
+        assert_eq!(saved(src), src);
+    }
+    assert_eq!(saved("<!-- a -->\n\n  - a\n"), "<!-- a -->\n\n- a\n");
+}

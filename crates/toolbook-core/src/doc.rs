@@ -254,51 +254,101 @@ fn closing_column(prefix: &str) -> usize {
     base + own.saturating_sub(base).max(3)
 }
 
-/// Where Markdown `text` holds the values of `secret` blocks, in order:
-/// whole lines. Any line that reads as such a block's fence counts, at any
-/// depth and in HTML too: better to hold back an example than to give a
-/// secret away.
-pub fn secret_values(text: &str) -> Vec<Range<usize>> {
+/// A fenced code block of a Markdown text.
+struct Fenced {
+    secret: bool,
+    /// Whether a fence ends it, not the end of the list or quote it is in.
+    closed: bool,
+    /// Where its text is, whole lines.
+    text: Range<usize>,
+}
+
+/// The fenced code blocks of Markdown `text`, wherever they stand.
+fn fenced_code(text: &str) -> Vec<Fenced> {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+    let line_end = |at: usize| {
+        text.as_bytes()[at..].iter().position(|b| *b == b'\n').map_or(text.len(), |n| at + n + 1)
+    };
     let mut out = Vec::new();
-    // The secrets' fences not closed yet: each one's characters, how deep one
-    // that closes it may stand and the quotes around it. One inside another
-    // may be part of its value, or follow one never closed: what they hold is
-    // hidden until all are closed.
-    let mut open: Vec<(char, usize, usize, usize)> = Vec::new();
-    let mut start = 0;
+    // The block being read, and where its last line of text ends.
+    let mut block: Option<(bool, Range<usize>, usize)> = None;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                let start = line_end(range.start);
+                block = Some((parse_info(&info).tool == "secret", range, start));
+            }
+            Event::Text(_) => {
+                if let Some((_, _, end)) = &mut block
+                    && !range.is_empty()
+                {
+                    *end = line_end(range.end - 1).max(*end);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((secret, range, end)) = block.take() {
+                    let closed = end < range.end && past_containers(&text[end..]).0.starts_with(['`', '~']);
+                    out.push(Fenced { secret, closed, text: line_end(range.start)..end });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where Markdown `text` holds the values of `secret` blocks, in order:
+/// whole lines. Beside the blocks Markdown has, any line that reads as such
+/// a block's fence counts, at any depth, in HTML and in other code too:
+/// better to hold back an example than to give a secret away.
+pub fn secret_values(text: &str) -> Vec<Range<usize>> {
+    let code = fenced_code(text);
+    let mut out: Vec<Range<usize>> = code.iter().filter(|b| b.secret).map(|b| b.text.clone()).collect();
+    // The fence read last that no block closed by a fence has: its characters, how deep one
+    // that closes it may stand, the quotes around it, where its value starts
+    // and where it ends at the latest.
+    let mut open: Option<(char, usize, usize, usize, usize, usize)> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let body = strip_eol(line);
-        let was_open = !open.is_empty();
-        let mut closing = false;
-        open.retain(|&(ch, n, deepest, quotes)| {
+        let next = at + line.len();
+        let holder = code.iter().find(|b| b.text.start == next || (b.text.start < next && at < b.text.end));
+        // The first line of a block, not one of its text.
+        let opens = holder.is_some_and(|b| b.text.start == next);
+        if let Some((ch, n, deepest, quotes, start, last)) = open {
             // Only the quotes around it are taken off: a line of the value
             // that looks like a fence in a list does not end it.
             let inner = (0..quotes).try_fold(body, |l, _| l.trim_start().strip_prefix('>'));
-            let Some(l) = inner.map(str::trim_start) else {
-                return false;
-            };
-            let closed = columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n);
-            closing |= closed;
-            !closed
-        });
-        if was_open && open.is_empty() {
-            out.push(start..at);
+            let closed = inner.is_some_and(|l| {
+                let l = l.trim_start();
+                columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n)
+            });
+            if closed || inner.is_none() || at >= last || (opens && holder.is_some_and(|b| b.secret)) {
+                out.push(start..at);
+                open = None;
+            }
+            if closed {
+                at = next;
+                continue;
+            }
         }
         let (rest, quotes) = past_containers(body);
-        if !closing
+        if open.is_none()
             && let Some((ch, n, info)) = open_fence(rest)
             // Spaces and tabs as an escaping writer puts them.
             && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
         {
-            if open.is_empty() {
-                start = at + line.len();
+            // A line of a value, or a closed block's own fence, is known
+            // already. The value of one not closed may go on after it, not
+            // as deep as its list asks for.
+            if !holder.is_some_and(|b| b.secret && (b.closed || !opens)) {
+                let last = holder.filter(|b| !b.secret).map_or(text.len(), |b| b.text.end);
+                open = Some((ch, n, closing_column(&body[..body.len() - rest.len()]), quotes, next, last));
             }
-            open.push((ch, n, closing_column(&body[..body.len() - rest.len()]), quotes));
         }
-        at += line.len();
+        at = next;
     }
-    if !open.is_empty() {
+    if let Some((.., start, _)) = open {
         out.push(start..text.len());
     }
     // The note's own secret blocks, as the note is read.
@@ -443,12 +493,22 @@ impl Document {
         let mut para: Vec<String> = Vec::new();
         let mut fence: Option<(char, usize)> = None;
         let mut skip_front = self.front_matter.is_some();
+        let values = secret_values(&self.serialize());
+        let mut at = 0;
         for seg in &self.segments {
-            let Segment::Raw(text) = seg else {
-                if !para.is_empty() {
-                    break;
+            let text = match seg {
+                Segment::Raw(text) => {
+                    let kept = without_values(text, at, &values);
+                    at += text.len();
+                    kept
                 }
-                continue;
+                Segment::Block(b) => {
+                    if !para.is_empty() {
+                        break;
+                    }
+                    at += b.raw.len();
+                    continue;
+                }
             };
             let mut lines = text.split_inclusive('\n').peekable();
             if skip_front {
