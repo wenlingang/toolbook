@@ -72,7 +72,7 @@ Exit codes: 0 means success. 1 means a block failed, and stderr names the block 
 The app needs the `nsh` command line built from the same commit it depends on:
 
 ```sh
-cargo install --git https://github.com/longbridge/nsh --rev b799cb02bf7b01ffec81b2d2df6b42fee56f9b74 nsh-cli --locked
+cargo install --git https://github.com/longbridge/nsh --rev 7b4d3a743925613d6b709ed111032741c7f49383 nsh-cli --locked
 git clone https://github.com/wenlingang/toolbook && cd toolbook/app
 nsh run .                       # run in development
 nsh package . --target macos    # build .nsh/out/Toolbook.app (unsigned; add --sign - for ad hoc)

@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use nsh_base::{
-    Editor, EditorApi, EditorPosition, EditorRange, EditorScrollBeyond, EditorSelection, editor,
-    theme,
+    Editor, EditorApi, EditorChange, EditorPosition, EditorRange, EditorScrollBeyond,
+    EditorSelection, editor, theme,
 };
 use nsh_core::PointerEvents;
 use nsh_core::element::component_ref;
@@ -292,8 +292,8 @@ fn open(path: PathBuf, run_token: Prop<u32>, select_token: Prop<u32>) -> AnyElem
                         .scroll_beyond_last_line(EditorScrollBeyond::None)
                         .w_full()
                         .on_selection_change(move |_: &Vec<EditorSelection>| follow_caret())
-                        .on_change(move |v: &SharedString| {
-                            let text = v.to_string();
+                        .on_change(move |change: &EditorChange| {
+                            let text = change.value.to_string();
                             source.set(text.clone());
                             rerun(text.clone(), RUN_DELAY, false);
                             *pending.borrow_mut() = Some(text.clone());
