@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use nsh_core::element::{pick_save_path, reveal_path, web_view};
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::element::{file_dialog, reveal_path, web_view};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 use toolbook_core::doc::Document;
 use toolbook_core::engine::{RunOptions, RunReport, run};
@@ -138,12 +138,12 @@ impl Share {
     pub async fn export_html(path: String) -> Result<Option<String>, String> {
         let note = PathBuf::from(&path);
         let html = note_html(&note)?;
-        let dialog = SaveDialog::new()
+        let dialog = file_dialog()
             .file_name(format!("{}.html", stem(&note)))
             .filter(FileFilter::new("网页", ["html"]))
             .title("导出分享页")
             .button_label("导出");
-        let Some(target) = pick_save_path(dialog).await? else {
+        let Some(target) = dialog.save_file().await? else {
             return Ok(None);
         };
         std::fs::write(&target, html)
