@@ -34,13 +34,20 @@ fn markdown() -> MarkdownFormat {
 const INFO_MARK: &str = "toolbook-info-";
 
 /// `content` with every info string nsh would escape replaced by a mark,
-/// the strings in document order in `infos`. One with a backtick cannot
-/// follow a backtick fence and is left to nsh.
+/// the strings in document order in `infos`, and every secret block emptied.
+/// An info string with a backtick or a line break cannot stand after the
+/// fence as it is and is left to nsh.
 fn mark_infos(content: &Fragment, infos: &mut Vec<String>) -> Fragment {
     let mut out = content.clone();
     for (i, child) in content.iter().enumerate() {
+        let secret = language(child).is_some_and(|info| parse_info(info).tool == "secret");
+        let text = if secret {
+            Fragment::empty()
+        } else {
+            child.content().clone()
+        };
         let node = match language(child) {
-            Some(info) if info.contains(char::is_whitespace) && !info.contains('`') => {
+            Some(info) if info.contains([' ', '\t']) && !info.contains(['`', '\n', '\r']) => {
                 let mut attrs = child.attrs().clone();
                 attrs.insert(
                     "language".into(),
@@ -49,18 +56,27 @@ fn mark_infos(content: &Fragment, infos: &mut Vec<String>) -> Fragment {
                 infos.push(info.to_owned());
                 child
                     .ty()
-                    .create(Some(attrs), child.content().clone(), child.marks().to_vec())
+                    .create(Some(attrs), text, child.marks().to_vec())
                     .expect("a code block takes any language")
             }
-            _ => child.copy(mark_infos(child.content(), infos)),
+            _ => child.copy(mark_infos(&text, infos)),
         };
         out = out.replace_child(i, node);
     }
     out
 }
 
-/// `content` as Markdown, each code block's info string as it is.
+/// `content` as Markdown, each code block's info string as it is. Blocks are
+/// written one by one: next to each other, nsh gives lists other markers.
 fn write(content: &Fragment) -> String {
+    if content.child_count() > 1 && content.iter().all(Node::is_block) {
+        return content
+            .iter()
+            .map(|child| write(&Fragment::from(child.clone())))
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
     let mut infos = Vec::new();
     let mut out = markdown().serialize_fragment(&mark_infos(content, &mut infos));
     for (i, info) in infos.iter().enumerate() {

@@ -1,4 +1,4 @@
-use nsh_base::rich_editor::model::Slice;
+use nsh_base::rich_editor::model::{Node, Slice};
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig};
 use toolbook_app::bridge::{RAW, block_is_tool, plugins, schema, to_editor_json, to_markdown};
 use toolbook_core::doc::Document;
@@ -106,14 +106,58 @@ fn settings_are_saved_and_copied_as_they_are() {
         .unwrap();
     assert_eq!(to_markdown(None, &node), SETTINGS);
 
-    let state = EditorState::create(EditorStateConfig::new(schema).doc(node.clone())).unwrap();
-    let copied = plugins()
+    assert_eq!(copied(&node), SETTINGS.trim());
+}
+
+/// What copying the whole of `node` puts on the clipboard.
+fn copied(node: &Node) -> String {
+    let state = EditorState::create(EditorStateConfig::new(schema()).doc(node.clone())).unwrap();
+    let slice = Slice::new(node.content().clone(), 0, 0);
+    plugins()
         .iter()
-        .find_map(|p| {
-            p.clipboard_text_serializer(&state, &Slice::new(node.content().clone(), 0, 0))
-        })
+        .find_map(|p| p.clipboard_text_serializer(&state, &slice))
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn lists_with_blank_lines_keep_their_markers() {
+    let schema = schema();
+    for src in ["- a\n\n- b\n\n- c\n", "1. a\n\n2. b\n"] {
+        let node = schema
+            .node_from_json(&to_editor_json(&Document::parse(src), &schema))
+            .unwrap();
+        assert_eq!(to_markdown(None, &node), src);
+        assert_eq!(copied(&node), src.trim());
+    }
+}
+
+#[test]
+fn a_quoted_secret_is_written_without_its_value() {
+    let node = schema()
+        .node_from_json(&serde_json::json!({"type": "doc", "content": [
+            {"type": "blockquote", "content": [
+                {"type": "codeBlock", "attrs": {"language": "secret name=k"},
+                 "content": [{"type": "text", "text": "abc"}]}
+            ]}
+        ]}))
         .unwrap();
-    assert_eq!(copied.trim(), SETTINGS.trim());
+    for text in [to_markdown(None, &node), copied(&node)] {
+        assert!(text.contains("```secret name=k\n"), "{text}");
+        assert!(!text.contains("abc"), "{text}");
+    }
+}
+
+#[test]
+fn a_language_with_a_line_break_stays_on_the_fence_line() {
+    let node = schema()
+        .node_from_json(&serde_json::json!({"type": "doc", "content": [
+            {"type": "codeBlock", "attrs": {"language": "a\nb"},
+             "content": [{"type": "text", "text": "hello"}]}
+        ]}))
+        .unwrap();
+    assert_eq!(to_markdown(None, &node), "```a&#10;b\nhello\n```\n");
 }
 
 #[test]
