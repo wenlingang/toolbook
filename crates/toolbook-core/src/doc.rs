@@ -208,16 +208,16 @@ pub fn is_tool(info: &FenceInfo, toolbook: bool) -> bool {
 }
 
 /// `line` after the quote marks, list markers and spaces it starts with, and
-/// whether it is quoted.
-fn past_containers(line: &str) -> (&str, bool) {
+/// how many quote marks those are.
+fn past_containers(line: &str) -> (&str, usize) {
     let mut rest = line.trim_start();
-    let mut quoted = false;
+    let mut quotes = 0;
     loop {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         let after = &rest[digits..];
         let next = match after.as_bytes() {
             [b'>', ..] if digits == 0 => {
-                quoted = true;
+                quotes += 1;
                 &after[1..]
             }
             [b'-' | b'*' | b'+', b' ' | b'\t', ..] if digits == 0 => &after[1..],
@@ -226,12 +226,30 @@ fn past_containers(line: &str) -> (&str, bool) {
                 // A footnote's text.
                 match rest.strip_prefix("[^").and_then(|r| r.split_once("]:")) {
                     Some((_, text)) => text,
-                    None => return (rest, quoted),
+                    None => return (rest, quotes),
                 }
             }
         };
         rest = next.trim_start();
     }
+}
+
+/// The columns `text` takes from the margin, tabs to the next stop of four.
+fn columns(text: &str) -> usize {
+    text.chars().fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+}
+
+/// How deep a fence may stand to close one that opens after `prefix`: three
+/// columns into what holds it, or as deep as the opening one.
+fn closing_column(prefix: &str) -> usize {
+    let marks = prefix.trim_end();
+    let own = columns(prefix);
+    let base = match marks.chars().next_back() {
+        None => 0,
+        Some('>') => columns(marks) + 1,
+        Some(_) => own,
+    };
+    base + own.saturating_sub(base).max(3)
 }
 
 /// Where Markdown `text` holds the values of `secret` blocks, in order:
@@ -240,28 +258,57 @@ fn past_containers(line: &str) -> (&str, bool) {
 /// secret away.
 pub fn secret_values(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    // The open secret: its fence, whether it is quoted, where its value starts.
-    let mut open: Option<(char, usize, bool, usize)> = None;
+    // The open secret: its fence, how deep one that closes it may stand, the
+    // quotes around it and where its value starts.
+    let mut open: Option<(char, usize, usize, usize, usize)> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
-        let (rest, quoted) = past_containers(strip_eol(line));
-        if let Some((ch, n, in_quote, start)) = open {
-            // Its last line, or the end of the quote around it.
-            if closes(rest, ch, n) || (in_quote && !quoted) {
+        let body = strip_eol(line);
+        if let Some((ch, n, deepest, quotes, start)) = open {
+            // Only the quotes around it are taken off: a line of the value
+            // that looks like a fence in a list does not end it.
+            let inner = (0..quotes).try_fold(body, |l, _| l.trim_start().strip_prefix('>'));
+            let ends = inner.is_none_or(|l| {
+                let l = l.trim_start();
+                columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n)
+            });
+            if ends {
                 out.push(start..at);
                 open = None;
             }
-        } else if let Some((ch, n, info)) = open_fence(rest)
+            // The end of the quote is a line of its own.
+            if inner.is_some() {
+                at += line.len();
+                continue;
+            }
+        }
+        let (rest, quotes) = past_containers(body);
+        if let Some((ch, n, info)) = open_fence(rest)
             // Spaces and tabs as an escaping writer puts them.
             && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
         {
-            open = Some((ch, n, quoted, at + line.len()));
+            let prefix = &body[..body.len() - rest.len()];
+            open = Some((ch, n, closing_column(prefix), quotes, at + line.len()));
         }
         at += line.len();
     }
     if let Some((.., start)) = open {
         out.push(start..text.len());
     }
+    // The note's own secret blocks, as the note is read.
+    let mut at = 0;
+    for seg in &Document::parse(text).segments {
+        match seg {
+            Segment::Raw(r) => at += r.len(),
+            Segment::Block(b) => {
+                if b.info.tool == "secret" {
+                    out.push(at + b.open_line.len()..at + b.raw.len() - b.close_line.len());
+                }
+                at += b.raw.len();
+            }
+        }
+    }
+    out.sort_by_key(|r| r.start);
     out
 }
 

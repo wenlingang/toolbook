@@ -131,6 +131,22 @@ fn secret_values_are_found_wherever_they_are_written() {
         // Never closed: to the end of the quote, or of the text.
         ("> ```secret\n> v\n\n尾段\n", "> ```secret\n\n尾段\n"),
         ("```secret\nv\nv", "```secret\n"),
+        // The line that ends the quote opens another secret.
+        (
+            "> ```secret name=a\n> v\n```secret name=b\nv\n```\n尾\n",
+            "> ```secret name=a\n```secret name=b\n```\n尾\n",
+        ),
+        // Lines of the value that only look like its end.
+        (
+            "```secret name=k\n- ```\n> ```\n    ```\nv\n```\n尾\n",
+            "```secret name=k\n```\n尾\n",
+        ),
+        ("```secret\n\t```\nv\n```\n尾\n", "```secret\n```\n尾\n"),
+        ("   ```secret\n     ```\nv\n   ```\n尾\n", "   ```secret\n   ```\n尾\n"),
+        ("> ```secret\n> \t\t```\n> v\n> ```\n尾\n", "> ```secret\n> ```\n尾\n"),
+        // Closed where its list is.
+        ("10. a\n\n    ```secret\n    v\n    ```\n尾\n", "10. a\n\n    ```secret\n    ```\n尾\n"),
+        ("- ```secret\n  v\n  ```\n尾\n", "- ```secret\n  ```\n尾\n"),
         // Nothing secret.
         ("```js\n1\n```\n- secret\n", "```js\n1\n```\n- secret\n"),
     ] {

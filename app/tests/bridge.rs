@@ -264,6 +264,17 @@ fn items_of_an_indented_list_stay_on_one_level() {
 }
 
 #[test]
+fn an_indented_block_after_an_indented_list_stays_outside() {
+    for src in [
+        "  1. a\n\n    code\n",
+        "  - a\n\n  - b\n\n   <div>x</div>\n",
+        "  -\ta\n\n    - b\n",
+    ] {
+        assert_eq!(saved(src), src);
+    }
+}
+
+#[test]
 fn a_paragraph_after_a_rule_or_code_is_not_a_list_item() {
     for src in ["- - -\n\n  段落\n", "```\n- x\n```\n\n  段落\n"] {
         let json = to_editor_json(&Document::parse(src), &schema());

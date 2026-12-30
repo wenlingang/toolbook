@@ -286,22 +286,37 @@ fn list_column(chunk: &str, before: Option<usize>) -> Option<usize> {
     })
 }
 
-/// A list indented as a whole, without that indent: the editor writes lists
-/// at the margin, and items next to each other must stay on one level.
-fn at_margin(chunk: String) -> String {
-    let spaces = chunk.len() - chunk.trim_start_matches(' ').len();
-    let pad = &chunk[..spaces];
-    let lines = || chunk.split('\n');
-    if !(1..=3).contains(&spaces)
-        || item_column(&chunk[..chunk.find('\n').unwrap_or(chunk.len())]).is_none()
-        || !lines().all(|l| l.trim().is_empty() || l.starts_with(pad))
-    {
-        return chunk;
+/// Whether `chunk` starts with a list item that is not at the margin.
+fn is_indented_list(chunk: &str) -> bool {
+    let first = chunk.split('\n').next().unwrap_or("");
+    indent(first) > 0 && item_column(first).is_some()
+}
+
+/// Lists indented as a whole, without that indent: the editor writes lists
+/// at the margin, and items next to each other must stay on one level. Left
+/// as they are before an indented block, which would become part of them.
+fn at_margin(chunks: &mut [String]) {
+    let mut keep = false;
+    for chunk in chunks.iter_mut().rev() {
+        if !is_indented_list(chunk) {
+            keep = indent(chunk) > 0;
+            continue;
+        }
+        let spaces = chunk.len() - chunk.trim_start_matches(' ').len();
+        let pad = " ".repeat(spaces);
+        let whole = chunk
+            .split('\n')
+            .all(|l| l.trim().is_empty() || l.starts_with(&pad));
+        // A tab's width would change with where it stands.
+        keep |= !whole || !(1..=3).contains(&spaces) || chunk.contains('\t');
+        if !keep {
+            *chunk = chunk
+                .split('\n')
+                .map(|l| l.strip_prefix(&pad).unwrap_or(l))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
     }
-    lines()
-        .map(|l| l.strip_prefix(pad).unwrap_or(l))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// Prose split at blank lines into Markdown blocks; a fenced code block
@@ -362,7 +377,8 @@ fn chunks(text: &str) -> Vec<String> {
         }
     }
     push(&mut cur, blank);
-    out.into_iter().map(at_margin).collect()
+    at_margin(&mut out);
+    out
 }
 
 /// Whether `content` holds a code block that would be taken for a tool
@@ -414,6 +430,7 @@ pub fn to_editor_json(doc: &Document, schema: &Schema) -> Value {
                         .parse(schema, &chunk)
                         .ok()
                         .filter(|node| write(node.content()).trim() == chunk.trim())
+                        .filter(|_| !is_indented_list(&chunk))
                         .filter(|node| !holds_a_tool(node.content(), doc.is_toolbook));
                     match parsed.as_ref().and_then(|n| {
                         n.to_json()
