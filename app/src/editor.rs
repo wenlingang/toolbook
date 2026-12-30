@@ -11,7 +11,7 @@ use nsh_base::rich_editor::commands::base::select_all;
 use nsh_base::rich_editor::commands::tiptap::set_text_selection;
 use nsh_base::rich_editor::commands::{Dispatch, command};
 use nsh_base::rich_editor::extensions::keymap::keymap;
-use nsh_base::rich_editor::extensions::{markdown::markdown, starter};
+use nsh_base::rich_editor::extensions::starter;
 use nsh_base::rich_editor::state::{EditorState, EditorStateConfig};
 use nsh_base::rich_editor::view::{EditorSession, NodeViews, RichEditorClasses, rich_editor};
 use nsh_base::theme;
@@ -20,7 +20,7 @@ use toolbook_core::doc::Document;
 use toolbook_core::engine::{BlockResult, BlockStatus};
 
 use crate::blocks::ToolBlock;
-use crate::bridge::{schema, to_editor_json, to_markdown};
+use crate::bridge::{self, schema, to_editor_json, to_markdown};
 use crate::runner::Runner;
 use crate::slash;
 
@@ -229,7 +229,7 @@ fn open(
         slash::plugin(on_key),
         keymap(vec![("Mod-a".into(), command(select_block_text))]),
     ];
-    plugins.extend(markdown(Default::default()));
+    plugins.extend(bridge::plugins());
     plugins.extend(starter::plugins(&schema));
     let state = EditorState::create(EditorStateConfig::new(schema).doc(node).plugins(plugins))
         .expect("the editor state is valid");
@@ -435,7 +435,7 @@ fn open(
         .child(editor)
         .child(dynamic(move || {
             let (from, query) = menu.get()?;
-            let at = menu_session.coords_at_pos(from);
+            let at = menu_session.coords_at_pos(from, 1);
             let items = slash::matching(&query);
             let session = menu_session.clone();
             Some(

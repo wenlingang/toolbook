@@ -1,21 +1,93 @@
 //! A note ⇄ the rich editor's document. Tool blocks become code blocks
 //! whose `language` holds the whole info string (`pick name=ts input=$jwt`),
-//! which nsh's Markdown writer puts back after the fence as it is.
+//! put back after the fence as it is by [`write`] (nsh's own Markdown
+//! writer escapes the spaces of a language, which would break the block).
 
-use nsh_base::rich_editor::extensions::starter;
+use std::sync::Arc;
+
+use nsh_base::rich_editor::extensions::{markdown as markdown_plugins, starter};
 use nsh_base::rich_editor::formats::{DocFormat, MarkdownFormat, MarkdownNames};
-use nsh_base::rich_editor::model::{Fragment, Node, Schema};
+use nsh_base::rich_editor::model::{Fragment, Node, Schema, Slice};
+use nsh_base::rich_editor::state::{EditorState, Plugin, PluginKey, PluginSpec};
 use serde_json::{Value, json};
 use toolbook_core::doc::{Document, Segment, is_tool};
 use toolbook_core::fence::parse_info;
 
-/// The editor's schema: the starter schema.
+/// The editor's schema: the starter schema, with images as part of the
+/// text (`看 ![图标](a.png)`, a badge that links somewhere).
 pub fn schema() -> Schema {
-    Schema::new(starter::schema_spec()).expect("the starter schema is valid")
+    let mut spec = starter::schema_spec();
+    for (name, node) in &mut spec.nodes {
+        if name == "image" {
+            node.inline = true;
+            node.group = Some("inline".into());
+        }
+    }
+    Schema::new(spec).expect("the starter schema is valid")
 }
 
 fn markdown() -> MarkdownFormat {
     MarkdownFormat::new(MarkdownNames::default())
+}
+
+/// Stands for an info string while nsh writes the Markdown around it.
+const INFO_MARK: &str = "toolbook-info-";
+
+/// `content` with every info string nsh would escape replaced by a mark,
+/// the strings in document order in `infos`. One with a backtick cannot
+/// follow a backtick fence and is left to nsh.
+fn mark_infos(content: &Fragment, infos: &mut Vec<String>) -> Fragment {
+    let mut out = content.clone();
+    for (i, child) in content.iter().enumerate() {
+        let node = match language(child) {
+            Some(info) if info.contains(char::is_whitespace) && !info.contains('`') => {
+                let mut attrs = child.attrs().clone();
+                attrs.insert(
+                    "language".into(),
+                    format!("{INFO_MARK}{}", infos.len()).into(),
+                );
+                infos.push(info.to_owned());
+                child
+                    .ty()
+                    .create(Some(attrs), child.content().clone(), child.marks().to_vec())
+                    .expect("a code block takes any language")
+            }
+            _ => child.copy(mark_infos(child.content(), infos)),
+        };
+        out = out.replace_child(i, node);
+    }
+    out
+}
+
+/// `content` as Markdown, each code block's info string as it is.
+fn write(content: &Fragment) -> String {
+    let mut infos = Vec::new();
+    let mut out = markdown().serialize_fragment(&mark_infos(content, &mut infos));
+    for (i, info) in infos.iter().enumerate() {
+        out = out.replacen(&format!("```{INFO_MARK}{i}\n"), &format!("```{info}\n"), 1);
+    }
+    out
+}
+
+/// Copies put the note's Markdown on the clipboard, as a save writes it.
+struct CopyMarkdown;
+
+impl PluginSpec for CopyMarkdown {
+    fn key(&self) -> PluginKey {
+        PluginKey::new("toolbook-copy")
+    }
+
+    fn clipboard_text_serializer(&self, _: &EditorState, slice: &Slice) -> Option<String> {
+        Some(write(&slice.content))
+    }
+}
+
+/// The editor's Markdown plugins: shortcuts and pasting are nsh's, copying
+/// is ours.
+pub fn plugins() -> Vec<Plugin> {
+    let mut plugins: Vec<Plugin> = vec![Arc::new(CopyMarkdown)];
+    plugins.extend(markdown_plugins::markdown(Default::default()));
+    plugins
 }
 
 /// The `language` of a code block holding Markdown the editor cannot show
@@ -97,11 +169,10 @@ pub fn to_editor_json(doc: &Document, schema: &Schema) -> Value {
                 for chunk in chunks(text) {
                     // A block the editor writes back as it was is shown as
                     // rich text; any other is kept as its original text.
-                    let parsed = md.parse(schema, &chunk).ok().filter(|node| {
-                        md.serialize(node)
-                            .map(|back| back.trim() == chunk.trim())
-                            .unwrap_or(false)
-                    });
+                    let parsed = md
+                        .parse(schema, &chunk)
+                        .ok()
+                        .filter(|node| write(node.content()).trim() == chunk.trim());
                     match parsed.as_ref().and_then(|n| {
                         n.to_json()
                             .get("content")
@@ -141,9 +212,8 @@ fn language(node: &Node) -> Option<&str> {
 
 /// The editor's document as the note's Markdown, front matter first:
 /// original text as it was, a secret block without its value, every
-/// other block as nsh's Markdown writer writes it.
+/// other block as [`write`] writes it.
 pub fn to_markdown(front_matter: Option<&str>, doc: &Node) -> String {
-    let md = markdown();
     let pieces: Vec<String> = doc
         .content()
         .iter()
@@ -153,10 +223,7 @@ pub fn to_markdown(front_matter: Option<&str>, doc: &Node) -> String {
             Some(info) if parse_info(info).tool == "secret" || child.text_content().is_empty() => {
                 format!("```{info}\n```")
             }
-            _ => md
-                .serialize_fragment(&Fragment::from(child.clone()))
-                .trim_end()
-                .to_owned(),
+            _ => write(&Fragment::from(child.clone())).trim_end().to_owned(),
         })
         .filter(|p| !p.is_empty())
         .collect();
