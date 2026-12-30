@@ -12,7 +12,7 @@ use nsh_base::rich_editor::model::{
 };
 use nsh_base::rich_editor::state::{EditorState, Plugin, PluginKey, PluginSpec};
 use serde_json::{Value, json};
-use toolbook_core::doc::{Document, Segment, is_tool, secret_values, without_values};
+use toolbook_core::doc::{Document, Segment, html_blocks, is_tool, secret_values, without_values};
 use toolbook_core::fence::parse_info;
 
 /// The editor's schema: the starter schema, with images as part of the
@@ -295,44 +295,13 @@ fn is_indented_list(chunk: &str) -> bool {
     indent(first) > 0 && item_column(first).is_some()
 }
 
-/// For each chunk, whether it starts inside HTML that goes on past blank
-/// lines (`<pre>`, a comment): its lines are no Markdown.
-fn in_html(chunks: &[String]) -> Vec<bool> {
-    const HTML: [(&str, &str); 5] = [
-        ("<!--", "-->"),
-        ("<pre", "</pre>"),
-        ("<script", "</script>"),
-        ("<style", "</style>"),
-        ("<textarea", "</textarea>"),
-    ];
-    let mut end: Option<&str> = None;
-    chunks
-        .iter()
-        .map(|chunk| {
-            let inside = end.is_some();
-            let code = chunk.trim_start().starts_with(['`', '~']);
-            if inside || !code {
-                for line in chunk.to_ascii_lowercase().split('\n') {
-                    if end.is_none() {
-                        let line = line.trim_start();
-                        end = HTML.iter().find(|(tag, _)| line.starts_with(tag)).map(|(_, e)| *e);
-                    }
-                    end = end.filter(|e| !line.contains(e));
-                }
-            }
-            inside
-        })
-        .collect()
-}
-
 /// Lists indented as a whole, without that indent: the editor writes lists
 /// at the margin, and items next to each other must stay on one level. Left
 /// as they are before an indented block, which would become part of them.
-fn at_margin(chunks: &mut [String]) {
-    let html = in_html(chunks);
+fn at_margin(chunks: &mut [(bool, String)]) {
     let mut keep = false;
-    for (chunk, html) in chunks.iter_mut().zip(html).rev() {
-        if html {
+    for (html, chunk) in chunks.iter_mut().rev() {
+        if *html {
             keep = indent(chunk) > 0;
             continue;
         }
@@ -360,27 +329,32 @@ fn at_margin(chunks: &mut [String]) {
 /// Prose split at blank lines into Markdown blocks; a fenced code block
 /// stays whole, and so do the value of a secret, for a copy to know it by,
 /// and a list item with what continues it after a blank line.
-fn chunks(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+///
+/// With each, whether it starts inside HTML that goes on past blank lines
+/// (`<pre>`, a comment): its lines are no Markdown.
+fn chunks(text: &str) -> Vec<(bool, String)> {
+    let html = html_blocks(text);
+    let mut start = 0;
+    let mut out: Vec<(bool, String)> = Vec::new();
     let mut cur: Vec<&str> = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     // The blank lines before `cur`, and the list item it may continue.
     let mut blank = 0;
     let mut item: Option<usize> = None;
-    let mut push = |cur: &mut Vec<&str>, blank: usize| {
+    let mut push = |cur: &mut Vec<&str>, blank: usize, start: usize| {
         if cur.is_empty() {
             return;
         }
         let chunk = cur.join("\n");
         match out.last_mut() {
-            Some(last) if item.is_some_and(|column| indent(&chunk) >= column) => {
+            Some((_, last)) if item.is_some_and(|column| indent(&chunk) >= column) => {
                 last.push_str(&"\n".repeat(blank + 1));
                 last.push_str(&chunk);
                 item = list_column(&chunk, item);
             }
             _ => {
                 item = list_column(&chunk, None);
-                out.push(chunk);
+                out.push((html.iter().any(|r| r.start < start && start < r.end), chunk));
             }
         }
         cur.clear();
@@ -390,6 +364,9 @@ fn chunks(text: &str) -> Vec<String> {
     for line in text.split('\n') {
         let at = next;
         next += line.len() + 1;
+        if cur.is_empty() {
+            start = at;
+        }
         let t = line.trim_start();
         let run = |c: char| t.chars().take_while(|x| *x == c).count();
         match fence {
@@ -410,7 +387,7 @@ fn chunks(text: &str) -> Vec<String> {
         }
         if line.trim().is_empty() && fence.is_none() && !values.iter().any(|v| v.contains(&at)) {
             if !cur.is_empty() {
-                push(&mut cur, blank);
+                push(&mut cur, blank, start);
                 blank = 0;
             }
             blank += 1;
@@ -418,7 +395,7 @@ fn chunks(text: &str) -> Vec<String> {
             cur.push(line);
         }
     }
-    push(&mut cur, blank);
+    push(&mut cur, blank, start);
     at_margin(&mut out);
     out
 }
@@ -465,8 +442,7 @@ pub fn to_editor_json(doc: &Document, schema: &Schema) -> Value {
                 } else {
                     text
                 };
-                let chunks = chunks(text);
-                for (html, chunk) in in_html(&chunks).into_iter().zip(chunks) {
+                for (html, chunk) in chunks(text) {
                     // A block the editor writes back as it was is shown as
                     // rich text; any other is kept as its original text.
                     let parsed = md

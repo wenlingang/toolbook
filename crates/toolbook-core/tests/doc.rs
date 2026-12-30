@@ -154,8 +154,13 @@ fn secret_values_are_found_wherever_they_are_written() {
         ("> ```secret\n> \t\t```\n> v\n> ```\n尾\n", "> ```secret\n> ```\n尾\n"),
         ("[^note]: ```secret\n        ```\n    v\n    ```\n尾\n", "[^note]: ```secret\n    ```\n尾\n"),
         // The first is never closed.
-        ("- ```secret\n  v\n- ````secret\n  ```\n  v\n  ````\n尾\n", "- ```secret\n- ````secret\n  ````\n尾\n"),
+        ("- ```secret\n  v\n- ````secret\n  ```\n  v\n  ````\n尾\n", "- ```secret\n  ````\n尾\n"),
+        ("- ```secret\n  v\n- ~~~secret\nv\n~~~\n尾\n", "- ```secret\n- ~~~secret\n~~~\n尾\n"),
+        ("```secret\nv\n```\t\n\n尾\n", "```secret\n```\t\n\n尾\n"),
+        ("> ```secret\n> v\n> ``` \t\n> 尾\n", "> ```secret\n> ``` \t\n> 尾\n"),
         // Not as deep as its list or footnote asks for.
+        ("- ````md\n  ```secret\n  v\nv\n  ```\n  ````\n", "- ````md\n  ```secret\n  ```\n  ````\n"),
+        ("- ````secret\nv\n```secret\nx\n```\nv\n````\n尾\n", "- ````secret\n````\n尾\n"),
         ("- ```secret name=k\n  v\nv\n  ```\n\n尾\n", "- ```secret name=k\n  ```\n\n尾\n"),
         ("```js\n1\n```\n\n- ```secret\nv\n\nv\n```\n\n尾\n", "```js\n1\n```\n\n- ```secret\n```\n\n尾\n"),
         ("- ```secret name=k\nv\n```\n\n尾\n", "- ```secret name=k\n```\n\n尾\n"),
@@ -193,4 +198,13 @@ fn secret_values_are_found_wherever_they_are_written() {
     // A part of the text, by where it starts.
     let text = "```secret\nabc\n```\n尾";
     assert_eq!(without_values(&text[11..], 11, &secret_values(text)), "```\n尾");
+}
+
+#[test]
+fn many_secrets_never_closed_are_found_in_no_time() {
+    use toolbook_core::doc::{secret_values, without_values};
+    let text = "- ```secret\n  hidden\n".repeat(20_000);
+    let start = std::time::Instant::now();
+    assert!(!without_values(&text, 0, &secret_values(&text)).contains("hidden"));
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }

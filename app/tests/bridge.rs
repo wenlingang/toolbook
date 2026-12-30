@@ -368,5 +368,8 @@ fn text_in_html_that_goes_past_a_blank_line_keeps_its_indent() {
     ] {
         assert_eq!(saved(src), src);
     }
-    assert_eq!(saved("<!-- a -->\n\n  - a\n"), "<!-- a -->\n\n- a\n");
+    // No such HTML: the list is one.
+    for before in ["<!-- a -->", "<preview>x</preview>", "示例:\n```html\n<pre>\n```"] {
+        assert_eq!(saved(&format!("{before}\n\n  - a\n")), format!("{before}\n\n- a\n"));
+    }
 }
