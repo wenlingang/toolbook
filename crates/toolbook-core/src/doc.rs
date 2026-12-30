@@ -247,6 +247,8 @@ fn closing_column(prefix: &str) -> usize {
     let base = match marks.chars().next_back() {
         None => 0,
         Some('>') => columns(marks) + 1,
+        // A footnote's text goes on four columns in.
+        Some(':') => return 4 + 3,
         Some(_) => own,
     };
     base + own.saturating_sub(base).max(3)
@@ -276,8 +278,8 @@ pub fn secret_values(text: &str) -> Vec<Range<usize>> {
                 out.push(start..at);
                 open = None;
             }
-            // The end of the quote is a line of its own.
-            if inner.is_some() {
+            // What ends the quote is read as a line of its own.
+            if ends && inner.is_some() {
                 at += line.len();
                 continue;
             }
@@ -288,7 +290,10 @@ pub fn secret_values(text: &str) -> Vec<Range<usize>> {
             && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
         {
             let prefix = &body[..body.len() - rest.len()];
-            open = Some((ch, n, closing_column(prefix), quotes, at + line.len()));
+            // One that opens inside another never closed (its list item
+            // ended): hidden from the first on, to the end of the second.
+            let start = open.map_or(at + line.len(), |(.., start)| start);
+            open = Some((ch, n, closing_column(prefix), quotes, start));
         }
         at += line.len();
     }
