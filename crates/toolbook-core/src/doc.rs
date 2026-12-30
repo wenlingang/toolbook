@@ -260,44 +260,45 @@ fn closing_column(prefix: &str) -> usize {
 /// secret away.
 pub fn secret_values(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    // The open secret: its fence, how deep one that closes it may stand, the
-    // quotes around it and where its value starts.
-    let mut open: Option<(char, usize, usize, usize, usize)> = None;
+    // The secrets' fences not closed yet: each one's characters, how deep one
+    // that closes it may stand and the quotes around it. One inside another
+    // may be part of its value, or follow one never closed: what they hold is
+    // hidden until all are closed.
+    let mut open: Vec<(char, usize, usize, usize)> = Vec::new();
+    let mut start = 0;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let body = strip_eol(line);
-        if let Some((ch, n, deepest, quotes, start)) = open {
+        let was_open = !open.is_empty();
+        let mut closing = false;
+        open.retain(|&(ch, n, deepest, quotes)| {
             // Only the quotes around it are taken off: a line of the value
             // that looks like a fence in a list does not end it.
             let inner = (0..quotes).try_fold(body, |l, _| l.trim_start().strip_prefix('>'));
-            let ends = inner.is_none_or(|l| {
-                let l = l.trim_start();
-                columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n)
-            });
-            if ends {
-                out.push(start..at);
-                open = None;
-            }
-            // What ends the quote is read as a line of its own.
-            if ends && inner.is_some() {
-                at += line.len();
-                continue;
-            }
+            let Some(l) = inner.map(str::trim_start) else {
+                return false;
+            };
+            let closed = columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n);
+            closing |= closed;
+            !closed
+        });
+        if was_open && open.is_empty() {
+            out.push(start..at);
         }
         let (rest, quotes) = past_containers(body);
-        if let Some((ch, n, info)) = open_fence(rest)
+        if !closing
+            && let Some((ch, n, info)) = open_fence(rest)
             // Spaces and tabs as an escaping writer puts them.
             && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
         {
-            let prefix = &body[..body.len() - rest.len()];
-            // One that opens inside another never closed (its list item
-            // ended): hidden from the first on, to the end of the second.
-            let start = open.map_or(at + line.len(), |(.., start)| start);
-            open = Some((ch, n, closing_column(prefix), quotes, start));
+            if open.is_empty() {
+                start = at + line.len();
+            }
+            open.push((ch, n, closing_column(&body[..body.len() - rest.len()]), quotes));
         }
         at += line.len();
     }
-    if let Some((.., start)) = open {
+    if !open.is_empty() {
         out.push(start..text.len());
     }
     // The note's own secret blocks, as the note is read.

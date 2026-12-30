@@ -147,6 +147,7 @@ fn secret_values_are_found_wherever_they_are_written() {
         ("[^note]: ```secret\n        ```\n    v\n    ```\n尾\n", "[^note]: ```secret\n    ```\n尾\n"),
         // The first is never closed.
         ("- ```secret\n  v\n- ````secret\n  ```\n  v\n  ````\n尾\n", "- ```secret\n  ````\n尾\n"),
+        ("- ```secret\n  ~~~secret\n  ~~~\n  v\n  ```\n尾\n", "- ```secret\n  ```\n尾\n"),
         // Closed where its list is.
         ("10. a\n\n    ```secret\n    v\n    ```\n尾\n", "10. a\n\n    ```secret\n    ```\n尾\n"),
         ("- ```secret\n  v\n  ```\n尾\n", "- ```secret\n  ```\n尾\n"),
