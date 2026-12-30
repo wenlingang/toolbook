@@ -116,3 +116,27 @@ fn block_in_an_indented_list_item_drops_the_fence_indent() {
     let reparsed = Document::parse(&doc.serialize());
     assert_eq!(reparsed.blocks().next().unwrap().1.content, "x\n\n  y\n```");
 }
+
+#[test]
+fn secret_values_are_found_wherever_they_are_written() {
+    use toolbook_core::doc::{secret_values, without_values};
+    let hide = |text: &str| without_values(text, 0, &secret_values(text));
+    for (src, want) in [
+        ("a\n```secret name=k\nv\n\nv\n```\nb\n", "a\n```secret name=k\n```\nb\n"),
+        ("> - ~~~secret\n>   v\n>   ~~~\n", "> - ~~~secret\n>   ~~~\n"),
+        // Cut off from its list, it reads as indented code.
+        ("    ```secret name=k\n    v\n    ```\n", "    ```secret name=k\n    ```\n"),
+        ("[^1]: ```secret\n    v\n    ```\n", "[^1]: ```secret\n    ```\n"),
+        ("```secret&#32;name=k\nv\n```\n", "```secret&#32;name=k\n```\n"),
+        // Never closed: to the end of the quote, or of the text.
+        ("> ```secret\n> v\n\n尾段\n", "> ```secret\n\n尾段\n"),
+        ("```secret\nv\nv", "```secret\n"),
+        // Nothing secret.
+        ("```js\n1\n```\n- secret\n", "```js\n1\n```\n- secret\n"),
+    ] {
+        assert_eq!(hide(src), want);
+    }
+    // A part of the text, by where it starts.
+    let text = "```secret\nabc\n```\n尾";
+    assert_eq!(without_values(&text[11..], 11, &secret_values(text)), "```\n尾");
+}

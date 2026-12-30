@@ -4,7 +4,7 @@
 
 use serde_json::Value as Json;
 
-use crate::doc::{Block, Document, Segment, tool_label};
+use crate::doc::{Block, Document, Segment, tool_label, secret_values, without_values};
 use crate::engine::{BlockResult, BlockStatus, RunReport};
 use crate::template::template_refs;
 use crate::value::{Table, Value};
@@ -59,9 +59,9 @@ fn prose(doc: &Document, i: usize, text: &str) -> String {
 }
 
 fn title_of(doc: &Document, fallback: &str) -> String {
-    for (i, seg) in doc.segments.iter().enumerate() {
-        if let Segment::Raw(t) = seg {
-            for line in prose(doc, i, t).lines() {
+    for (i, (seg, text)) in doc.segments.iter().zip(without_secrets(doc)).enumerate() {
+        if let Segment::Raw(_) = seg {
+            for line in prose(doc, i, &text).lines() {
                 if let Some(h) = line.strip_prefix("# ") {
                     return h.trim().to_owned();
                 }
@@ -280,6 +280,26 @@ fn safe_url(url: pulldown_cmark::CowStr<'_>) -> pulldown_cmark::CowStr<'_> {
     }
 }
 
+/// The note's segments as written, without the values of secrets written in
+/// it: a block that is quoted or in a list is prose here, but still a secret.
+fn without_secrets(doc: &Document) -> Vec<String> {
+    let source = doc.serialize();
+    let values = secret_values(&source);
+    let mut at = 0;
+    doc.segments
+        .iter()
+        .map(|seg| {
+            let text = match seg {
+                Segment::Raw(r) => r,
+                Segment::Block(b) => &b.raw,
+            };
+            let kept = without_values(text, at, &values);
+            at += text.len();
+            kept
+        })
+        .collect()
+}
+
 /// What a shared copy keeps back of the note's secrets.
 struct Secrets {
     /// For each block: whether it reads a secret, directly or through the
@@ -343,10 +363,10 @@ pub fn to_html(doc: &Document, report: &RunReport, fallback_title: &str) -> Stri
     let mut body = String::new();
     let mut names: Vec<String> = Vec::new();
     let mut steps = 0;
-    for (i, seg) in doc.segments.iter().enumerate() {
+    for (i, (seg, text)) in doc.segments.iter().zip(without_secrets(doc)).enumerate() {
         match seg {
-            Segment::Raw(text) => {
-                let md = prose(doc, i, text);
+            Segment::Raw(_) => {
+                let md = prose(doc, i, &text);
                 let parser = pulldown_cmark::Parser::new_ext(&md, pulldown_cmark::Options::ENABLE_TABLES);
                 let parser = parser.map(|e| match e {
                     pulldown_cmark::Event::Html(h) | pulldown_cmark::Event::InlineHtml(h) => {
@@ -427,12 +447,12 @@ pub fn markdown_with_results(doc: &Document, report: &RunReport) -> String {
     let secrets = Secrets::of(doc, report);
     let mut out = String::new();
     let mut steps = 0;
-    for (i, seg) in doc.segments.iter().enumerate() {
+    for (i, (seg, text)) in doc.segments.iter().zip(without_secrets(doc)).enumerate() {
         match seg {
-            Segment::Raw(text) => out.push_str(&prose(doc, i, text)),
-            Segment::Block(b) => {
-                out.push_str(&b.raw);
-                if !b.raw.ends_with('\n') {
+            Segment::Raw(_) => out.push_str(&prose(doc, i, &text)),
+            Segment::Block(_) => {
+                out.push_str(&text);
+                if !text.ends_with('\n') {
                     out.push('\n');
                 }
                 if let Some(r) = report.blocks.get(steps) {

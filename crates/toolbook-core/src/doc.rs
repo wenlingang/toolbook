@@ -3,6 +3,8 @@
 //! The source is split into segments whose concatenation is the source,
 //! byte for byte; only an edited block is written anew.
 
+use std::ops::Range;
+
 use crate::fence::{FenceInfo, parse_info};
 
 /// The tools v1 knows (spec §6).
@@ -203,6 +205,79 @@ pub fn is_tool(info: &FenceInfo, toolbook: bool) -> bool {
     } else {
         marked
     }
+}
+
+/// `line` after the quote marks, list markers and spaces it starts with, and
+/// whether it is quoted.
+fn past_containers(line: &str) -> (&str, bool) {
+    let mut rest = line.trim_start();
+    let mut quoted = false;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let after = &rest[digits..];
+        let next = match after.as_bytes() {
+            [b'>', ..] if digits == 0 => {
+                quoted = true;
+                &after[1..]
+            }
+            [b'-' | b'*' | b'+', b' ' | b'\t', ..] if digits == 0 => &after[1..],
+            [b'.' | b')', b' ' | b'\t', ..] if digits > 0 => &after[1..],
+            _ => {
+                // A footnote's text.
+                match rest.strip_prefix("[^").and_then(|r| r.split_once("]:")) {
+                    Some((_, text)) => text,
+                    None => return (rest, quoted),
+                }
+            }
+        };
+        rest = next.trim_start();
+    }
+}
+
+/// Where Markdown `text` holds the values of `secret` blocks, in order:
+/// whole lines. Any line that reads as such a block's fence counts, at any
+/// depth and in HTML too: better to hold back an example than to give a
+/// secret away.
+pub fn secret_values(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    // The open secret: its fence, whether it is quoted, where its value starts.
+    let mut open: Option<(char, usize, bool, usize)> = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let (rest, quoted) = past_containers(strip_eol(line));
+        if let Some((ch, n, in_quote, start)) = open {
+            // Its last line, or the end of the quote around it.
+            if closes(rest, ch, n) || (in_quote && !quoted) {
+                out.push(start..at);
+                open = None;
+            }
+        } else if let Some((ch, n, info)) = open_fence(rest)
+            // Spaces and tabs as an escaping writer puts them.
+            && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
+        {
+            open = Some((ch, n, quoted, at + line.len()));
+        }
+        at += line.len();
+    }
+    if let Some((.., start)) = open {
+        out.push(start..text.len());
+    }
+    out
+}
+
+/// `part`, which starts at byte `at` of a text, without that text's
+/// `values` ([`secret_values`]).
+pub fn without_values(part: &str, at: usize, values: &[Range<usize>]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for value in values {
+        let start = value.start.saturating_sub(at).clamp(from, part.len());
+        let end = value.end.saturating_sub(at).clamp(start, part.len());
+        out.push_str(&part[from..start]);
+        from = end;
+    }
+    out.push_str(&part[from..]);
+    out
 }
 
 impl Document {

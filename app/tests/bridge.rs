@@ -112,7 +112,11 @@ fn settings_are_saved_and_copied_as_they_are() {
 /// What copying the whole of `node` puts on the clipboard.
 fn copied(node: &Node) -> String {
     let state = EditorState::create(EditorStateConfig::new(schema()).doc(node.clone())).unwrap();
-    let slice = Slice::new(node.content().clone(), 0, 0);
+    let slice = plugins()
+        .iter()
+        .fold(Slice::new(node.content().clone(), 0, 0), |s, p| {
+            p.transform_copied(&state, s)
+        });
     plugins()
         .iter()
         .find_map(|p| p.clipboard_text_serializer(&state, &slice))
@@ -182,6 +186,140 @@ fn images_in_text_stay_rich_text() {
         let json = to_editor_json(&Document::parse(src), &schema);
         assert_ne!(json["content"][0]["attrs"]["language"], RAW, "{src}");
         let node = schema.node_from_json(&json).unwrap();
+        assert_eq!(to_markdown(None, &node), src);
+    }
+}
+
+/// `src` opened in the editor and saved.
+fn saved(src: &str) -> String {
+    let schema = schema();
+    let doc = Document::parse(src);
+    let node = schema
+        .node_from_json(&to_editor_json(&doc, &schema))
+        .unwrap();
+    to_markdown(doc.front_matter.as_deref(), &node)
+}
+
+#[test]
+fn settings_with_a_backtick_keep_their_tilde_fence() {
+    for src in [
+        "~~~js name=j a=`x`\n1\n~~~\n\n尾段\n",
+        // Longer than the tildes in its text; backticks there do not count.
+        "~~~~js name=j a=`x`\n~~~\n````\n1\n~~~~\n\n尾段\n",
+        // A setting that itself starts with the fence's character.
+        "~~~ ~x` name=j\n1\n~~~\n\n尾段\n",
+        // Empty: the blocks after it stay outside.
+        "~~~js name=j a=`x`\n~~~\n\n```hash name=h\nabc\n```\n\n尾段\n",
+        "~~~secret name=k hint=`x`\n~~~\n\n尾段\n",
+    ] {
+        assert_eq!(saved(src), src);
+    }
+}
+
+#[test]
+fn settings_with_a_backtick_keep_their_fence_in_a_quote() {
+    let node = schema()
+        .node_from_json(&serde_json::json!({"type": "doc", "content": [
+            {"type": "blockquote", "content": [
+                {"type": "codeBlock", "attrs": {"language": "js name=a x=`1`"},
+                 "content": [{"type": "text", "text": "```\n~~~"}]},
+                {"type": "codeBlock", "attrs": {"language": "js name=b"},
+                 "content": [{"type": "text", "text": "2"}]}
+            ]}
+        ]}))
+        .unwrap();
+    let want = "> ~~~~js name=a x=`1`\n> ```\n> ~~~\n> ~~~~\n>\n> ```js name=b\n> 2\n> ```";
+    assert_eq!(to_markdown(None, &node).trim(), want);
+    assert_eq!(copied(&node), want);
+}
+
+#[test]
+fn what_continues_a_list_item_keeps_its_indent() {
+    for src in [
+        "- a\n\n  续段\n\n尾段\n",
+        "- a\n\n  续段\n\n  再续\n\n- b\n\n  续段\n",
+        "- a\n- b\n\n  - 子项\n",
+        "10. a\n\n    续段\n",
+        "说明：\n- a\n\n  续段\n",
+        "- a\n\n    四个空格\n",
+        "- [ ] 任务\n\n  续段\n",
+        "- ```js\n  a\n\n\n  b\n  ```\n",
+        // Deep enough for the list, not a paragraph of its own.
+        "1. a\n\n   > 引用\n",
+        // Tabs count from the column they stand at.
+        "-\ta\n\n\t续段\n",
+        // Another item, less deep, opens in what continues the first.
+        "10. a\n\n    续\n- b\n\n  续b\n",
+    ] {
+        assert_eq!(saved(src), src);
+    }
+}
+
+#[test]
+fn items_of_an_indented_list_stay_on_one_level() {
+    assert_eq!(
+        saved("  - a\n\n  - b\n\n    续\n\n  - c\n\n      四格\n"),
+        "- a\n\n- b\n\n  续\n\n- c\n\n    四格\n"
+    );
+}
+
+#[test]
+fn a_paragraph_after_a_rule_or_code_is_not_a_list_item() {
+    for src in ["- - -\n\n  段落\n", "```\n- x\n```\n\n  段落\n"] {
+        let json = to_editor_json(&Document::parse(src), &schema());
+        assert_eq!(json["content"][1]["type"], "paragraph", "{json}");
+    }
+}
+
+#[test]
+fn a_continued_list_item_is_shown_as_rich_text() {
+    let json = to_editor_json(&Document::parse("- a\n\n  续段\n"), &schema());
+    assert_eq!(json["content"][0]["type"], "bulletList", "{json}");
+    assert_eq!(json["content"].as_array().unwrap().len(), 1, "{json}");
+    // Not deep enough for the item: a paragraph after the list, as before.
+    let json = to_editor_json(&Document::parse("- a\n\n 段落\n"), &schema());
+    assert_eq!(json["content"][1]["type"], "paragraph", "{json}");
+}
+
+#[test]
+fn code_in_a_list_is_not_taken_for_a_step() {
+    // The note's steps are its own blocks; one more would shift the results.
+    let src = "---\ntoolbook: 1\n---\n\n10. a\n\n    ```json\n    {}\n    ```\n";
+    let doc = Document::parse(src);
+    assert_eq!(doc.blocks().count(), 0);
+    let json = to_editor_json(&doc, &schema());
+    assert_eq!(json["content"][0]["attrs"]["language"], RAW, "{json}");
+    assert_eq!(saved(src), src);
+}
+
+#[test]
+fn a_secret_kept_as_original_text_is_copied_without_its_value() {
+    let schema = schema();
+    for (src, want) in [
+        (
+            "> ```secret name=k\n> abc\n> ```\n",
+            "> ```secret name=k\n> ```",
+        ),
+        (
+            "- 项\n\n    ```secret name=k\n    abc\n    ```\n",
+            "- 项\n\n    ```secret name=k\n    ```",
+        ),
+        ("```secret\nabc\n```\n", "```secret\n```"),
+        (
+            "-\t项\n\n\t```secret name=k\n\tabc\n\t```\n",
+            "-\t项\n\n\t```secret name=k\n\t```",
+        ),
+        (
+            "<details>\n> ```secret name=k\n> abc\n> ```\n</details>\n",
+            "<details>\n> ```secret name=k\n> ```\n</details>",
+        ),
+        ("| a |\n|---|\n| 1 |\n", "| a |\n|---|\n| 1 |"),
+    ] {
+        let node = schema
+            .node_from_json(&to_editor_json(&Document::parse(src), &schema))
+            .unwrap();
+        assert_eq!(copied(&node), want);
+        // The file itself is not touched.
         assert_eq!(to_markdown(None, &node), src);
     }
 }
