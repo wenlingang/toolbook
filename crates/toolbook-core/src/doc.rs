@@ -333,8 +333,8 @@ pub fn secret_values(text: &str) -> Vec<Range<usize>> {
     // The first secret of its own after that fence: where the value ends when
     // nothing closes it.
     let mut other: Option<usize> = None;
-    // Each one never closed is read past once more: with this many, all that
-    // follows is held back.
+    // How often lines were read again for the sake of `other`: at this many,
+    // all that follows is held back.
     let mut unclosed = 0;
     let mut at = 0;
     loop {
@@ -366,7 +366,17 @@ pub fn secret_values(text: &str) -> Vec<Range<usize>> {
             if closed || inner.is_none() || at >= last {
                 out.push(start..at);
                 open = None;
-                other = None;
+                // What closed it may be a line of the other's value: that
+                // one is read again by itself.
+                if let Some(from) = other.take() {
+                    unclosed += 1;
+                    if unclosed >= 20 {
+                        out.push(from..text.len());
+                        break;
+                    }
+                    at = from;
+                    continue;
+                }
             } else if other.is_none() && opens && holder.is_some_and(|b| b.secret) {
                 other = Some(at);
             }

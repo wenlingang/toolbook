@@ -158,6 +158,8 @@ fn secret_values_are_found_wherever_they_are_written() {
         ("- ```secret\n  v\n- ~~~secret\nv\n~~~\n尾\n", "- ```secret\n- ~~~secret\n~~~\n尾\n"),
         ("```secret\nv\n```\t\n\n尾\n", "```secret\n```\t\n\n尾\n"),
         ("> ```secret\n> v\n> ``` \t\n> 尾\n", "> ```secret\n> ``` \t\n> 尾\n"),
+        // What closes the first is a line of the second's value.
+        ("- ```secret\n  v\n- ````secret\nv\n```\nv\n````\n尾\n", "- ```secret\n````\n尾\n"),
         // Not as deep as its list or footnote asks for.
         ("- ````md\n  ```secret\n  v\nv\n  ```\n  ````\n", "- ````md\n  ```secret\n  ```\n  ````\n"),
         ("- ````secret\nv\n```secret\nx\n```\nv\n````\n尾\n", "- ````secret\n````\n尾\n"),
@@ -203,8 +205,10 @@ fn secret_values_are_found_wherever_they_are_written() {
 #[test]
 fn many_secrets_never_closed_are_found_in_no_time() {
     use toolbook_core::doc::{secret_values, without_values};
-    let text = "- ```secret\n  hidden\n".repeat(20_000);
     let start = std::time::Instant::now();
-    assert!(!without_values(&text, 0, &secret_values(&text)).contains("hidden"));
+    for one in ["- ```secret\n  hidden\n", "- ```secret\nhidden\n- ```secret\nhidden\n```\n"] {
+        let text = one.repeat(20_000);
+        assert!(!without_values(&text, 0, &secret_values(&text)).contains("hidden"));
+    }
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
