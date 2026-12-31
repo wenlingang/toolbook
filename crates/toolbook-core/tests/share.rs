@@ -138,3 +138,27 @@ fn a_flow_that_reads_a_secret_is_not_shared() {
         assert!(out.contains("用到了密钥"), "{what}");
     }
 }
+
+#[test]
+fn a_secret_written_in_the_note_is_not_shared() {
+    let dir = std::env::temp_dir();
+    let doc = Document::parse(
+        "---\ntoolbook: 1\n---\n# t\n\n> ```secret name=q\n> quoted-value\n> ```\n\n- 项\n\n    ```secret name=l\n    listed-value\n    ```\n\n```secret name=k\nplain-value\n```\n\n尾段\n",
+    );
+    let report = run(&doc, &RunOptions::default(), &dir);
+    for (what, out) in [("html", to_html(&doc, &report, "t")), ("markdown", markdown_with_results(&doc, &report))] {
+        for value in ["quoted-value", "listed-value", "plain-value"] {
+            assert!(!out.contains(value), "{what}: {value}\n{out}");
+        }
+        assert!(out.contains("尾段"), "{what}");
+    }
+    let md = markdown_with_results(&doc, &report);
+    assert!(md.contains("> ```secret name=q\n> ```\n") && md.contains("```secret name=k\n```\n"), "{md}");
+}
+
+#[test]
+fn a_secret_is_not_the_title_of_a_shared_page() {
+    let doc = Document::parse("```secret\n# title-value\n```\n");
+    let report = run(&doc, &RunOptions::default(), &std::env::temp_dir());
+    assert!(!to_html(&doc, &report, "t").contains("title-value"));
+}

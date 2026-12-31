@@ -3,6 +3,8 @@
 //! The source is split into segments whose concatenation is the source,
 //! byte for byte; only an edited block is written anew.
 
+use std::ops::Range;
+
 use crate::fence::{FenceInfo, parse_info};
 
 /// The tools v1 knows (spec §6).
@@ -205,6 +207,232 @@ pub fn is_tool(info: &FenceInfo, toolbook: bool) -> bool {
     }
 }
 
+/// `line` after the quote marks, list markers and spaces it starts with, and
+/// how many quote marks those are.
+fn past_containers(line: &str) -> (&str, usize) {
+    let mut rest = line.trim_start();
+    let mut quotes = 0;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let after = &rest[digits..];
+        let next = match after.as_bytes() {
+            [b'>', ..] if digits == 0 => {
+                quotes += 1;
+                &after[1..]
+            }
+            [b'-' | b'*' | b'+', b' ' | b'\t', ..] if digits == 0 => &after[1..],
+            [b'.' | b')', b' ' | b'\t', ..] if digits > 0 => &after[1..],
+            _ => {
+                // A footnote's text.
+                match rest.strip_prefix("[^").and_then(|r| r.split_once("]:")) {
+                    Some((_, text)) => text,
+                    None => return (rest, quotes),
+                }
+            }
+        };
+        rest = next.trim_start();
+    }
+}
+
+/// The columns `text` takes from the margin, tabs to the next stop of four.
+fn columns(text: &str) -> usize {
+    text.chars().fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+}
+
+/// How deep a fence may stand to close one that opens after `prefix`: three
+/// columns into what holds it, or as deep as the opening one.
+fn closing_column(prefix: &str) -> usize {
+    let marks = prefix.trim_end();
+    let own = columns(prefix);
+    let base = match marks.chars().next_back() {
+        None => 0,
+        Some('>') => columns(marks) + 1,
+        // A footnote's text goes on four columns in.
+        Some(':') => return 4 + 3,
+        Some(_) => own,
+    };
+    base + own.saturating_sub(base).max(3)
+}
+
+/// `text` with the tabs that end a line as spaces, byte for byte: the
+/// parser does not take a fence with a tab after it for a closing one.
+fn spaces_at_ends(text: &str) -> String {
+    text.split_inclusive('\n')
+        .flat_map(|line| {
+            let kept = line.trim_end_matches([' ', '\t', '\r', '\n']).len();
+            [line[..kept].to_owned(), line[kept..].replace('\t', " ")]
+        })
+        .collect()
+}
+
+/// Where Markdown `text` holds blocks of HTML.
+pub fn html_blocks(text: &str) -> Vec<Range<usize>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(text)
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::HtmlBlock)))
+        .map(|(_, range)| range)
+        .collect()
+}
+
+/// A fenced code block of a Markdown text.
+struct Fenced {
+    secret: bool,
+    /// Whether a fence ends it, not the end of the list or quote it is in.
+    closed: bool,
+    /// Where its text is, whole lines.
+    text: Range<usize>,
+}
+
+/// The fenced code blocks of Markdown `text`, wherever they stand.
+fn fenced_code(text: &str) -> Vec<Fenced> {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+    let line_end = |at: usize| {
+        text.as_bytes()[at..].iter().position(|b| *b == b'\n').map_or(text.len(), |n| at + n + 1)
+    };
+    let text = &spaces_at_ends(text);
+    let mut out = Vec::new();
+    // The block being read, and where its last line of text ends.
+    let mut block: Option<(bool, Range<usize>, usize)> = None;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                let start = line_end(range.start);
+                block = Some((parse_info(&info).tool == "secret", range, start));
+            }
+            Event::Text(_) => {
+                if let Some((_, _, end)) = &mut block
+                    && !range.is_empty()
+                {
+                    *end = line_end(range.end - 1).max(*end);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((secret, range, end)) = block.take() {
+                    let closed = end < range.end && past_containers(&text[end..]).0.starts_with(['`', '~']);
+                    out.push(Fenced { secret, closed, text: line_end(range.start)..end });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where Markdown `text` holds the values of `secret` blocks, in order:
+/// whole lines. Beside the blocks Markdown has, any line that reads as such
+/// a block's fence counts, at any depth, in HTML and in other code too:
+/// better to hold back an example than to give a secret away.
+pub fn secret_values(text: &str) -> Vec<Range<usize>> {
+    let code = fenced_code(text);
+    let mut out: Vec<Range<usize>> = code.iter().filter(|b| b.secret).map(|b| b.text.clone()).collect();
+    // The fence read last that no block closed by a fence has: its characters, how deep one
+    // that closes it may stand, the quotes around it, where its value starts
+    // and where it ends at the latest.
+    let mut open: Option<(char, usize, usize, usize, usize, usize)> = None;
+    // The first secret of its own after that fence: where the value ends when
+    // nothing closes it.
+    let mut other: Option<usize> = None;
+    // How often lines were read again for the sake of `other`: at this many,
+    // all that follows is held back.
+    let mut unclosed = 0;
+    let mut at = 0;
+    loop {
+        let Some(line) = text[at..].split_inclusive('\n').next() else {
+            let Some((.., start, _)) = open.take() else { break };
+            unclosed += 1;
+            let end = other.take().filter(|_| unclosed < 20).unwrap_or(text.len());
+            out.push(start..end);
+            at = end;
+            continue;
+        };
+        let body = strip_eol(line);
+        let next = at + line.len();
+        let holder = {
+            let after = code.partition_point(|b| b.text.start < next);
+            let within = code[..after].last().filter(|b| at < b.text.end);
+            code.get(after).filter(|b| b.text.start == next).or(within)
+        };
+        // The first line of a block, not one of its text.
+        let opens = holder.is_some_and(|b| b.text.start == next);
+        if let Some((ch, n, deepest, quotes, start, last)) = open {
+            // Only the quotes around it are taken off: a line of the value
+            // that looks like a fence in a list does not end it.
+            let inner = (0..quotes).try_fold(body, |l, _| l.trim_start().strip_prefix('>'));
+            let closed = inner.is_some_and(|l| {
+                let l = l.trim_start();
+                columns(&body[..body.len() - l.len()]) <= deepest && closes(l, ch, n)
+            });
+            if closed || inner.is_none() || at >= last {
+                out.push(start..at);
+                open = None;
+                // What closed it may be a line of the other's value: that
+                // one is read again by itself.
+                if let Some(from) = other.take() {
+                    unclosed += 1;
+                    if unclosed >= 20 {
+                        out.push(from..text.len());
+                        break;
+                    }
+                    at = from;
+                    continue;
+                }
+            } else if other.is_none() && opens && holder.is_some_and(|b| b.secret) {
+                other = Some(at);
+            }
+            if closed {
+                at = next;
+                continue;
+            }
+        }
+        let (rest, quotes) = past_containers(body);
+        if open.is_none()
+            && let Some((ch, n, info)) = open_fence(rest)
+            // Spaces and tabs as an escaping writer puts them.
+            && parse_info(&info.replace("&#32;", " ").replace("&#9;", " ")).tool == "secret"
+        {
+            // A line of a value, or a closed block's own fence, is known
+            // already. The value of one not closed may go on after it, not
+            // as deep as its list asks for.
+            if !holder.is_some_and(|b| b.secret && (b.closed || !opens)) {
+                let last = holder.filter(|b| !b.secret && b.closed).map_or(text.len(), |b| b.text.end);
+                open = Some((ch, n, closing_column(&body[..body.len() - rest.len()]), quotes, next, last));
+            }
+        }
+        at = next;
+    }
+    // The note's own secret blocks, as the note is read.
+    let mut at = 0;
+    for seg in &Document::parse(text).segments {
+        match seg {
+            Segment::Raw(r) => at += r.len(),
+            Segment::Block(b) => {
+                if b.info.tool == "secret" {
+                    out.push(at + b.open_line.len()..at + b.raw.len() - b.close_line.len());
+                }
+                at += b.raw.len();
+            }
+        }
+    }
+    out.sort_by_key(|r| r.start);
+    out
+}
+
+/// `part`, which starts at byte `at` of a text, without that text's
+/// `values` ([`secret_values`]).
+pub fn without_values(part: &str, at: usize, values: &[Range<usize>]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for value in values {
+        let start = value.start.saturating_sub(at).clamp(from, part.len());
+        let end = value.end.saturating_sub(at).clamp(start, part.len());
+        out.push_str(&part[from..start]);
+        from = end;
+    }
+    out.push_str(&part[from..]);
+    out
+}
+
 impl Document {
     /// Parses a note.
     pub fn parse(src: &str) -> Document {
@@ -315,12 +543,22 @@ impl Document {
         let mut para: Vec<String> = Vec::new();
         let mut fence: Option<(char, usize)> = None;
         let mut skip_front = self.front_matter.is_some();
+        let values = secret_values(&self.serialize());
+        let mut at = 0;
         for seg in &self.segments {
-            let Segment::Raw(text) = seg else {
-                if !para.is_empty() {
-                    break;
+            let text = match seg {
+                Segment::Raw(text) => {
+                    let kept = without_values(text, at, &values);
+                    at += text.len();
+                    kept
                 }
-                continue;
+                Segment::Block(b) => {
+                    if !para.is_empty() {
+                        break;
+                    }
+                    at += b.raw.len();
+                    continue;
+                }
             };
             let mut lines = text.split_inclusive('\n').peekable();
             if skip_front {
